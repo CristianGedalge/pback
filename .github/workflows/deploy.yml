@@ -1,0 +1,91 @@
+name: Backend CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      APP_ENV: testing
+      APP_DEBUG: 'false'
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ vars.PHP_VERSION || '8.5' }}
+          extensions: mbstring, dom, xml, fileinfo, curl, zip, pdo_sqlite, pdo_pgsql, bcmath
+          tools: composer:v2
+          coverage: none
+      - name: Instalar dependencias de pruebas
+        run: composer install --prefer-dist --no-interaction --no-progress
+      - name: Preparar entorno de pruebas
+        run: |
+          cp .env.example .env
+          php artisan key:generate --no-interaction
+      - name: Pruebas con SQLite en memoria
+        run: php vendor/bin/phpunit
+      - name: Preparar dependencias de producción
+        run: |
+          composer install --no-dev --prefer-dist --optimize-autoloader --no-interaction --no-progress --no-scripts
+          composer check-platform-reqs --no-dev
+      - name: Empaquetar Laravel con vendor sin credenciales ni datos locales
+        run: |
+          tar --exclude='bootstrap/cache/*.php' \
+            --exclude='database/*.sqlite*' \
+            --exclude='public/hot' --exclude='public/storage' \
+            -czf "$RUNNER_TEMP/release.tar.gz" \
+            app bootstrap config database lang public resources routes vendor \
+            artisan composer.json composer.lock .env.example
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backend-release
+          path: ${{ runner.temp }}/release.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: backend-release
+          path: ${{ runner.temp }}
+      - name: Desplegar por SSH
+        env:
+          APP_KIND: backend
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/home/grupo18sa/sistema-web/backend' }}
+          PHP_BIN: ${{ vars.PHP_BIN || 'php' }}
+          RUN_MIGRATIONS: ${{ vars.RUN_MIGRATIONS || 'false' }}
+        run: bash .github/scripts/deploy.sh

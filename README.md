@@ -56,3 +56,120 @@ If you discover a security vulnerability within Laravel, please send an e-mail t
 ## License
 
 The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+
+## CI/CD con GitHub Actions y SSH
+
+El workflow `.github/workflows/deploy.yml` está preparado para este repositorio independiente: sus archivos deben estar en la raíz del repo, sin otra carpeta `frontend/` o `backend/` envolviéndolos.
+
+- Pull request hacia `main`: verifica el proyecto, sin acceder al servidor.
+- Push a `main`: verifica, empaqueta y despliega por SSH si todo pasa.
+- También se puede iniciar desde Actions > Run workflow en `main`.
+- Los despliegues usan el entorno GitHub `production` y versiones separadas. `current` apunta a la versión activa; no se borran las versiones anteriores.
+- No se necesitan Git, Node, npm ni Composer en el servidor. Sí se necesitan Bash, tar, OpenSSH/SFTP y, para Laravel, PHP compatible y sus extensiones.
+
+### Configurar acceso SSH una vez
+
+En Git Bash de tu equipo, genera una clave exclusiva para Actions (sin contraseña interactiva):
+
+```bash
+mkdir -p ~/.ssh
+ssh-keygen -t ed25519 -C github-actions-sistema-web -f ~/.ssh/sistema-web-actions -N ""
+cat ~/.ssh/sistema-web-actions.pub
+```
+
+En Termius, agrega **la clave pública** como una línea a `~/.ssh/authorized_keys` del usuario `grupo18sa`:
+
+```bash
+mkdir -p ~/.ssh
+chmod 700 ~/.ssh
+touch ~/.ssh/authorized_keys
+chmod 600 ~/.ssh/authorized_keys
+```
+
+Edita `authorized_keys` para agregarla conservando las claves existentes. La clave privada se configura solo como secret de GitHub; no se sube al repositorio ni al chat.
+
+Obtén las claves públicas del servidor desde Git Bash:
+
+```bash
+ssh-keyscan -p 22 www.tecnoweb.org.bo
+```
+
+Comprueba su huella con el ingeniero o la conexión SSH ya verificada antes de guardarlas. Si usa otro puerto, cambia el 22. La verificación SSH está activada en el workflow.
+
+### Secrets en cada repositorio
+
+En GitHub > Settings > Secrets and variables > Actions > Secrets, agrega los mismos secretos a ambos repositorios:
+
+| Secret | Valor |
+| --- | --- |
+| `SSH_HOST` | `www.tecnoweb.org.bo` |
+| `SSH_PORT` | `22` o el puerto asignado |
+| `SSH_USER` | `grupo18sa` |
+| `SSH_PRIVATE_KEY` | Contenido completo de la clave privada `sistema-web-actions` |
+| `SSH_KNOWN_HOSTS` | Líneas verificadas de las claves públicas del servidor, en formato known_hosts |
+
+El acceso a Termius por contraseña no configura automáticamente estas claves. No se usa la contraseña FTP como secret del workflow.
+
+Crea también el entorno `production` en Settings > Environments. Puedes usar secrets de repositorio o del entorno `production`. El trabajo de despliegue necesita acceso a ellos.
+
+### Variables del backend
+
+En Settings > Secrets and variables > Actions > Variables:
+
+| Variable | Valor |
+| --- | --- |
+| `DEPLOY_PATH` | `/home/grupo18sa/sistema-web/backend` (valor por defecto) |
+| `PHP_VERSION` | `8.5` por defecto; debe coincidir con una versión del servidor compatible con `composer.lock` |
+| `PHP_BIN` | `php` por defecto; permite indicar la ruta del PHP CLI del servidor |
+| `RUN_MIGRATIONS` | `false` por defecto. `true` ejecuta únicamente las dos migraciones del catálogo incluidas en el script |
+
+Comprueba en Termius `php -v` y `php -m` antes del primer despliegue. La versión de PHP que atiende HTTP también debe ser compatible. El servidor requiere las extensiones de Laravel y `pdo_pgsql`; el script verifica plataforma y extensiones antes de activar la versión.
+
+### Preparar el .env del servidor una vez
+
+Crea `/home/grupo18sa/sistema-web/backend/shared/.env` mediante Termius/SFTP. Si falta, el primer despliegue dejará allí `.env.example` y fallará con un mensaje sin activar la versión. La misma clave APP_KEY y el mismo almacenamiento se conservan en todos los despliegues.
+
+Configura al menos:
+
+```dotenv
+APP_ENV=production
+APP_DEBUG=false
+APP_KEY=base64:CLAVE_REAL_GENERADA_POR_LARAVEL
+APP_URL=https://DOMINIO_API
+DB_CONNECTION=pgsql
+DB_HOST=www.tecnoweb.org.bo
+DB_PORT=5432
+DB_DATABASE=db_grupo18sa
+DB_USERNAME=USUARIO_REAL
+DB_PASSWORD="CONTRASENA_REAL"
+DB_SEARCH_PATH=public,catalogo
+FRONTEND_URL=https://DOMINIO_FRONTEND
+SESSION_DRIVER=file
+CACHE_STORE=file
+QUEUE_CONNECTION=sync
+```
+
+Puedes partir del `.env` local y ajustar esos valores sin subirlo a Git. Conserva la APP_KEY de tu instalación si ya hay datos cifrados. Para una instalación nueva, `php artisan key:generate --show` genera una clave que puedes guardar una vez en ese `.env`.
+
+El workflow conserva `.env` y `storage` en `shared`; las versiones solo tienen enlaces simbólicos a esos archivos. El PHP que sirve la aplicación necesita permisos de acceso con el usuario/grupo configurados por el administrador; no uses permisos 777.
+
+### Migraciones
+
+Por defecto el despliegue no cambia la base de datos. Ya encontramos una migración de usuarios pendiente que choca con `password_reset_tokens` de esta base compartida. Por eso, al poner `RUN_MIGRATIONS=true`, se ejecutan solo:
+
+- `2026_11_26_000001_create_catalog_tables.php`.
+- `2026_11_26_123934_create_catalogo_schema_and_move_catalog_tables.php`.
+
+Revisa el estado antes de activarlo. No se usa `migrate:fresh`, no se borran esquemas y no se ejecuta el seeder en producción. Si agregas nuevas migraciones, incorpóralas a la lista del script después de revisarlas. Cambiar `current` a una versión anterior no revierte migraciones ni cambios en la base.
+
+### Directorio web
+
+El administrador debe configurar Apache/Nginx con PHP para servir **solo**:
+
+```text
+/home/grupo18sa/sistema-web/backend/current/public
+```
+
+Nunca publiques `backend/current` o `shared` como raíz web: contienen configuración y código privado. El workflow crea `current` al completar correctamente el despliegue; no modifica Apache/Nginx ni necesita sudo. CORS (`FRONTEND_URL`) debe apuntar al origen real del frontend.
+
+GitHub instala dependencias de pruebas, ejecuta PHPUnit usando SQLite en memoria y después empaqueta Laravel con `vendor` sin dependencias de desarrollo. El despliegue descubre paquetes y genera las cachés de Laravel con el `.env` del servidor. Estos tests no verifican la migración PostgreSQL en el servidor real.
