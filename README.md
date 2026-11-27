@@ -119,9 +119,10 @@ En Settings > Secrets and variables > Actions > Variables:
 | Variable | Valor |
 | --- | --- |
 | `DEPLOY_PATH` | `/home/grupo18sa/sistema-web/backend` (valor por defecto) |
-| `PHP_VERSION` | `8.5` por defecto; debe coincidir con una versión del servidor compatible con `composer.lock` |
 | `PHP_BIN` | `php` por defecto; permite indicar la ruta del PHP CLI del servidor |
 | `RUN_MIGRATIONS` | `false` por defecto. `true` ejecuta únicamente las dos migraciones del catálogo incluidas en el script |
+
+El workflow usa PHP `8.4.28`, igual que el PHP CLI del servidor institucional. La versión se define directamente en `deploy.yml`; no utiliza una variable `PHP_VERSION` de GitHub.
 
 Comprueba en Termius `php -v` y `php -m` antes del primer despliegue. La versión de PHP que atiende HTTP también debe ser compatible. El servidor requiere las extensiones de Laravel y `pdo_pgsql`; el script verifica plataforma y extensiones antes de activar la versión.
 

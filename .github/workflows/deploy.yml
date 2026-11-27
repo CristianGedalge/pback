@@ -32,7 +32,7 @@ jobs:
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: ${{ vars.PHP_VERSION || '8.5' }}
+          php-version: '8.4.28'
           extensions: mbstring, dom, xml, fileinfo, curl, zip, pdo_sqlite, pdo_pgsql, bcmath
           tools: composer:v2
           coverage: none
