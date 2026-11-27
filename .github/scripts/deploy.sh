@@ -7,6 +7,7 @@ set -Eeuo pipefail
 : "${SSH_PRIVATE_KEY:?Configura el secret SSH_PRIVATE_KEY}"
 : "${SSH_KNOWN_HOSTS:?Configura el secret SSH_KNOWN_HOSTS}"
 : "${DEPLOY_PATH:?Configura la variable DEPLOY_PATH}"
+: "${PUBLIC_BASE_URL:?Configura la variable PUBLIC_BASE_URL}"
 : "${RUNNER_TEMP:?Falta RUNNER_TEMP}"
 : "${GITHUB_SHA:?Falta GITHUB_SHA}"
 : "${GITHUB_RUN_ID:?Falta GITHUB_RUN_ID}"
@@ -14,13 +15,15 @@ SSH_PORT=${SSH_PORT:-22}
 PHP_BIN=${PHP_BIN:-php}
 RUN_MIGRATIONS=${RUN_MIGRATIONS:-false}
 
-[[ "$APP_KIND" == frontend || "$APP_KIND" == backend ]]
+[[ "$APP_KIND" == backend ]]
 [[ "$SSH_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
 [[ "$SSH_USER" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]]
 [[ "$SSH_PORT" =~ ^[0-9]+$ ]]
-[[ "$DEPLOY_PATH" =~ ^/home/[a-zA-Z0-9_.-]+/sistema-web/$APP_KIND$ ]] || {
-  echo 'DEPLOY_PATH debe ser /home/USUARIO/sistema-web/frontend o backend.' >&2; exit 1;
+[[ "$DEPLOY_PATH" =~ ^/home/[a-zA-Z0-9_.-]+/proyecto2/backend$ ]] || {
+  echo 'DEPLOY_PATH debe ser /home/USUARIO/proyecto2/backend.' >&2; exit 1;
 }
+[[ "$PUBLIC_BASE_URL" =~ ^https://[a-zA-Z0-9.-]+/inf513/[a-zA-Z0-9_.-]+/proyecto2/?$ ]]
+PUBLIC_BASE_URL=${PUBLIC_BASE_URL%/}
 [[ "$PHP_BIN" =~ ^[a-zA-Z0-9_./-]+$ ]]
 [[ "$RUN_MIGRATIONS" == true || "$RUN_MIGRATIONS" == false ]]
 [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
@@ -40,7 +43,29 @@ ssh_options=(-i "$ssh_dir/key" -o IdentitiesOnly=yes -o BatchMode=yes
   -o ConnectTimeout=20)
 target="$SSH_USER@$SSH_HOST"
 
-ssh "${ssh_options[@]}" -p "$SSH_PORT" "$target" "mkdir -p '$DEPLOY_PATH/releases'"
+ssh "${ssh_options[@]}" -p "$SSH_PORT" "$target" "bash -s -- '$DEPLOY_PATH'" <<'PREPARE'
+set -Eeuo pipefail
+root=$1
+mkdir -p "$root/releases"
+if [[ -e "$root/.htaccess" ]]; then
+  grep -qFx '# proyecto2-backend-protection-v1' "$root/.htaccess" || {
+    echo 'El backend ya tiene un .htaccess ajeno al despliegue. Revisalo antes de continuar.' >&2
+    exit 1
+  }
+fi
+PREPARE
+scp "${ssh_options[@]}" -P "$SSH_PORT" .github/deployment/backend.htaccess "$target:$DEPLOY_PATH/.htaccess-$release_id"
+
+probe="deploy-check-$release_id.txt"
+ssh "${ssh_options[@]}" -p "$SSH_PORT" "$target" "mv -Tf '$DEPLOY_PATH/.htaccess-$release_id' '$DEPLOY_PATH/.htaccess' && printf 'private deployment check' > '$DEPLOY_PATH/$probe'"
+status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+  --connect-timeout 20 --max-time 30 "$PUBLIC_BASE_URL/backend/$probe")
+ssh "${ssh_options[@]}" -p "$SSH_PORT" "$target" "rm -- '$DEPLOY_PATH/$probe'"
+[[ "$status" == 403 ]] || {
+  echo "La proteccion HTTP del backend no devolvio 403 (HTTP $status). Revisa Apache/AllowOverride antes de subir Laravel." >&2
+  exit 1
+}
+
 scp "${ssh_options[@]}" -P "$SSH_PORT" "$RUNNER_TEMP/release.tar.gz" \
   "$target:$DEPLOY_PATH/releases/$release_id.tar.gz"
 ssh "${ssh_options[@]}" -p "$SSH_PORT" "$target" \
@@ -51,6 +76,7 @@ release_id=$2
 kind=$3
 php_bin=$4
 run_migrations=$5
+project_root="${root%/backend}"
 release="$root/releases/$release_id"
 archive="$root/releases/$release_id.tar.gz"
 
@@ -92,6 +118,19 @@ if [[ "$kind" == backend ]]; then
       --path=database/migrations/2026_11_26_000001_create_catalog_tables.php \
       --path=database/migrations/2026_11_26_123934_create_catalogo_schema_and_move_catalog_tables.php
   fi
+
+  for entry in .htaccess api.php; do
+    if [[ -e "$project_root/$entry" || -L "$project_root/$entry" ]]; then
+      case "$entry" in
+        .htaccess) marker='# proyecto2-api-routing-v1' ;;
+        api.php) marker='// proyecto2-api-gateway-v1' ;;
+      esac
+      [[ ! -L "$project_root/$entry" ]] && grep -qFx "$marker" "$project_root/$entry" || {
+        echo "Ya existe $project_root/$entry y no pertenece a este despliegue. Revisalo antes de reemplazarlo." >&2
+        exit 1
+      }
+    fi
+  done
 else
   [[ -f "$release/index.html" ]]
 fi
@@ -101,5 +140,9 @@ fi
 }
 ln -s "$release" "$root/.current-$release_id"
 mv -Tf "$root/.current-$release_id" "$root/current"
+install -m 644 "$release/.github/deployment/api.php" "$project_root/.api-$release_id.php"
+mv -Tf "$project_root/.api-$release_id.php" "$project_root/api.php"
+install -m 644 "$release/.github/deployment/project.htaccess" "$project_root/.htaccess-$release_id"
+mv -Tf "$project_root/.htaccess-$release_id" "$project_root/.htaccess"
 printf 'Desplegado: %s/current -> %s\n' "$root" "$release"
 REMOTE

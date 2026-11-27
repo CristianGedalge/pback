@@ -55,7 +55,7 @@ jobs:
             --exclude='public/hot' --exclude='public/storage' \
             -czf "$RUNNER_TEMP/release.tar.gz" \
             app bootstrap config database lang public resources routes vendor \
-            artisan composer.json composer.lock .env.example
+            artisan composer.json composer.lock .env.example .github/deployment
       - uses: actions/upload-artifact@v4
         with:
           name: backend-release
@@ -85,7 +85,8 @@ jobs:
           SSH_USER: ${{ secrets.SSH_USER }}
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
-          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/home/grupo18sa/sistema-web/backend' }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/home/grupo18sa/proyecto2/backend' }}
+          PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL || 'https://www.tecnoweb.org.bo/inf513/grupo18sa/proyecto2' }}
           PHP_BIN: ${{ vars.PHP_BIN || 'php' }}
           RUN_MIGRATIONS: ${{ vars.RUN_MIGRATIONS || 'false' }}
         run: bash .github/scripts/deploy.sh

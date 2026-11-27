@@ -1,0 +1,11 @@
+# proyecto2-api-routing-v1
+DirectoryIndex index.html
+
+RewriteEngine On
+
+RewriteRule ^backend(?:/|$) - [F,END]
+
+RewriteCond %{HTTP:Authorization} .
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+RewriteRule ^api(?:/|$) api.php [END]

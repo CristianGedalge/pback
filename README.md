@@ -118,7 +118,8 @@ En Settings > Secrets and variables > Actions > Variables:
 
 | Variable | Valor |
 | --- | --- |
-| `DEPLOY_PATH` | `/home/grupo18sa/sistema-web/backend` (valor por defecto) |
+| `DEPLOY_PATH` | `/home/grupo18sa/proyecto2/backend` (valor por defecto) |
+| `PUBLIC_BASE_URL` | `https://www.tecnoweb.org.bo/inf513/grupo18sa/proyecto2` por defecto; se usa para verificar la protección HTTP antes de subir archivos |
 | `PHP_BIN` | `php` por defecto; permite indicar la ruta del PHP CLI del servidor |
 | `RUN_MIGRATIONS` | `false` por defecto. `true` ejecuta únicamente las dos migraciones del catálogo incluidas en el script |
 
@@ -128,7 +129,7 @@ Comprueba en Termius `php -v` y `php -m` antes del primer despliegue. La versió
 
 ### Preparar el .env del servidor una vez
 
-Crea `/home/grupo18sa/sistema-web/backend/shared/.env` mediante Termius/SFTP. Si falta, el primer despliegue dejará allí `.env.example` y fallará con un mensaje sin activar la versión. La misma clave APP_KEY y el mismo almacenamiento se conservan en todos los despliegues.
+Crea `/home/grupo18sa/proyecto2/backend/shared/.env` mediante Termius/SFTP. Si falta, el primer despliegue dejará allí `.env.example` y fallará con un mensaje sin activar la versión. La misma clave APP_KEY y el mismo almacenamiento se conservan en todos los despliegues.
 
 Configura al menos:
 
@@ -136,15 +137,15 @@ Configura al menos:
 APP_ENV=production
 APP_DEBUG=false
 APP_KEY=base64:CLAVE_REAL_GENERADA_POR_LARAVEL
-APP_URL=https://DOMINIO_API
+APP_URL=https://www.tecnoweb.org.bo/inf513/grupo18sa/proyecto2
 DB_CONNECTION=pgsql
-DB_HOST=www.tecnoweb.org.bo
+DB_HOST=db.tecnoweb.org.bo
 DB_PORT=5432
 DB_DATABASE=db_grupo18sa
 DB_USERNAME=USUARIO_REAL
 DB_PASSWORD="CONTRASENA_REAL"
 DB_SEARCH_PATH=public,catalogo
-FRONTEND_URL=https://DOMINIO_FRONTEND
+FRONTEND_URL=https://www.tecnoweb.org.bo
 SESSION_DRIVER=file
 CACHE_STORE=file
 QUEUE_CONNECTION=sync
@@ -163,14 +164,24 @@ Por defecto el despliegue no cambia la base de datos. Ya encontramos una migraci
 
 Revisa el estado antes de activarlo. No se usa `migrate:fresh`, no se borran esquemas y no se ejecuta el seeder en producción. Si agregas nuevas migraciones, incorpóralas a la lista del script después de revisarlas. Cambiar `current` a una versión anterior no revierte migraciones ni cambios en la base.
 
-### Directorio web
+### Publicación en el servidor institucional
 
-El administrador debe configurar Apache/Nginx con PHP para servir **solo**:
+La aplicación web abre en `https://www.tecnoweb.org.bo/inf513/grupo18sa/proyecto2/`. El backend usa estas rutas:
 
-```text
-/home/grupo18sa/sistema-web/backend/current/public
-```
+- `https://www.tecnoweb.org.bo/inf513/grupo18sa/proyecto2/api/categories`
+- `https://www.tecnoweb.org.bo/inf513/grupo18sa/proyecto2/api/products`
 
-Nunca publiques `backend/current` o `shared` como raíz web: contienen configuración y código privado. El workflow crea `current` al completar correctamente el despliegue; no modifica Apache/Nginx ni necesita sudo. CORS (`FRONTEND_URL`) debe apuntar al origen real del frontend.
+El script instala primero `backend/.htaccess` con acceso HTTP denegado. Antes de transferir Laravel crea un archivo de prueba inocuo y comprueba que su URL devuelva HTTP 403. Si Apache no aplica esa protección o la URL no corresponde al directorio esperado, detiene el despliegue. No subas credenciales al servidor antes de que esta protección esté instalada y verificada.
 
-GitHub instala dependencias de pruebas, ejecuta PHPUnit usando SQLite en memoria y después empaqueta Laravel con `vendor` sin dependencias de desarrollo. El despliegue descubre paquetes y genera las cachés de Laravel con el `.env` del servidor. Estos tests no verifican la migración PostgreSQL en el servidor real.
+Al terminar la preparación de la versión, el script instala dos archivos públicos en `proyecto2`:
+
+- `.htaccess`: mantiene `index.html` como entrada de React y dirige las solicitudes `/api` al controlador público.
+- `api.php`: carga Laravel desde `backend/current` sin hacer accesibles sus archivos privados por HTTP.
+
+El servidor necesita Apache 2.4 con mod_rewrite, PHP y permiso para aplicar `.htaccess` (AllowOverride adecuado). No se modifican archivos ajenos: si ya existe una entrada que no tiene el marcador de este despliegue, el script falla para revisarla. El script no modifica la configuración global de Apache ni usa sudo.
+
+La APP_KEY, las credenciales y el almacenamiento permanecen en `backend/shared`. El PHP que atiende HTTP debe poder leer ese `.env` y escribir en `storage` y `bootstrap/cache`; coordina los permisos de usuario o ACL con el administrador si PHP corre con otra cuenta. El CLI y el proceso web pueden usar usuarios diferentes.
+
+El ejemplo `DB_SEARCH_PATH=public,catalogo` corresponde al esquema preparado en este proyecto. Si el ingeniero asignó otro esquema al grupo, confirma ese nombre antes de ejecutar migraciones.
+
+GitHub instala dependencias de pruebas, ejecuta PHPUnit usando SQLite en memoria y después empaqueta Laravel con `vendor` sin dependencias de desarrollo. El despliegue descubre paquetes y genera las cachés de Laravel con el `.env` del servidor. Estos tests no verifican la migración PostgreSQL ni la configuración Apache en el servidor real.
