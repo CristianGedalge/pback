@@ -88,5 +88,6 @@ jobs:
           DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/home/grupo18sa/proyecto2/backend' }}
           PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL || 'https://www.tecnoweb.org.bo/inf513/grupo18sa/proyecto2' }}
           PHP_BIN: ${{ vars.PHP_BIN || 'php' }}
+          PHP_WEB_USER: ${{ vars.PHP_WEB_USER || 'apache' }}
           RUN_MIGRATIONS: ${{ vars.RUN_MIGRATIONS || 'false' }}
         run: bash .github/scripts/deploy.sh

@@ -120,6 +120,7 @@ En Settings > Secrets and variables > Actions > Variables:
 | --- | --- |
 | `DEPLOY_PATH` | `/home/grupo18sa/proyecto2/backend` (valor por defecto) |
 | `PUBLIC_BASE_URL` | `https://www.tecnoweb.org.bo/inf513/grupo18sa/proyecto2` por defecto; se usa para verificar la protección HTTP antes de subir archivos |
+| `PHP_WEB_USER` | `apache` por defecto; usuario que ejecuta PHP-FPM en el servidor institucional |
 | `PHP_BIN` | `php` por defecto; permite indicar la ruta del PHP CLI del servidor |
 | `RUN_MIGRATIONS` | `false` por defecto. `true` ejecuta únicamente las dos migraciones del catálogo incluidas en el script |
 
@@ -139,7 +140,7 @@ APP_DEBUG=false
 APP_KEY=base64:CLAVE_REAL_GENERADA_POR_LARAVEL
 APP_URL=https://www.tecnoweb.org.bo/inf513/grupo18sa/proyecto2
 DB_CONNECTION=pgsql
-DB_HOST=db.tecnoweb.org.bo
+DB_HOST=127.0.0.1
 DB_PORT=5432
 DB_DATABASE=db_grupo18sa
 DB_USERNAME=USUARIO_REAL
@@ -185,3 +186,5 @@ La APP_KEY, las credenciales y el almacenamiento permanecen en `backend/shared`.
 El ejemplo `DB_SEARCH_PATH=public,catalogo` corresponde al esquema preparado en este proyecto. Si el ingeniero asignó otro esquema al grupo, confirma ese nombre antes de ejecutar migraciones.
 
 GitHub instala dependencias de pruebas, ejecuta PHPUnit usando SQLite en memoria y después empaqueta Laravel con `vendor` sin dependencias de desarrollo. El despliegue descubre paquetes y genera las cachés de Laravel con el `.env` del servidor. Estos tests no verifican la migración PostgreSQL ni la configuración Apache en el servidor real.
+
+En este servidor PostgreSQL se alcanza desde Laravel mediante `127.0.0.1`. Para el desarrollo desde otra computadora usa el host remoto configurado en tu `.env` local. El script requiere `setfacl`: concede lectura del `.env` al usuario PHP y escritura de `storage` y `bootstrap/cache` al usuario PHP y al usuario de despliegue. Las ACL por defecto conservan el acceso en los archivos nuevos y evitan abrir estos directorios a otros usuarios.

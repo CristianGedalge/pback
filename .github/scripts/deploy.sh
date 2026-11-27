@@ -13,6 +13,7 @@ set -Eeuo pipefail
 : "${GITHUB_RUN_ID:?Falta GITHUB_RUN_ID}"
 SSH_PORT=${SSH_PORT:-22}
 PHP_BIN=${PHP_BIN:-php}
+PHP_WEB_USER=${PHP_WEB_USER:-apache}
 RUN_MIGRATIONS=${RUN_MIGRATIONS:-false}
 
 [[ "$APP_KIND" == backend ]]
@@ -25,6 +26,7 @@ RUN_MIGRATIONS=${RUN_MIGRATIONS:-false}
 [[ "$PUBLIC_BASE_URL" =~ ^https://[a-zA-Z0-9.-]+/inf513/[a-zA-Z0-9_.-]+/proyecto2/?$ ]]
 PUBLIC_BASE_URL=${PUBLIC_BASE_URL%/}
 [[ "$PHP_BIN" =~ ^[a-zA-Z0-9_./-]+$ ]]
+[[ "$PHP_WEB_USER" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]]
 [[ "$RUN_MIGRATIONS" == true || "$RUN_MIGRATIONS" == false ]]
 [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
 [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]]
@@ -69,13 +71,15 @@ ssh "${ssh_options[@]}" -p "$SSH_PORT" "$target" "rm -- '$DEPLOY_PATH/$probe'"
 scp "${ssh_options[@]}" -P "$SSH_PORT" "$RUNNER_TEMP/release.tar.gz" \
   "$target:$DEPLOY_PATH/releases/$release_id.tar.gz"
 ssh "${ssh_options[@]}" -p "$SSH_PORT" "$target" \
-  "bash -s -- '$DEPLOY_PATH' '$release_id' '$APP_KIND' '$PHP_BIN' '$RUN_MIGRATIONS'" <<'REMOTE'
+  "bash -s -- '$DEPLOY_PATH' '$release_id' '$APP_KIND' '$PHP_BIN' '$RUN_MIGRATIONS' '$PHP_WEB_USER'" <<'REMOTE'
 set -Eeuo pipefail
 root=$1
 release_id=$2
 kind=$3
 php_bin=$4
 run_migrations=$5
+php_web_user=$6
+deploy_user=$(id -un)
 project_root="${root%/backend}"
 release="$root/releases/$release_id"
 archive="$root/releases/$release_id.tar.gz"
@@ -87,6 +91,8 @@ rm -- "$archive"
 
 if [[ "$kind" == backend ]]; then
   command -v "$php_bin" >/dev/null
+  command -v setfacl >/dev/null
+  id "$php_web_user" >/dev/null
   "$php_bin" "$release/vendor/composer/platform_check.php"
   "$php_bin" -r 'foreach (["pdo_pgsql", "mbstring", "fileinfo", "openssl", "dom", "xml", "curl"] as $extension) { if (!extension_loaded($extension)) { fwrite(STDERR, "Falta la extensión PHP: ".$extension.PHP_EOL); exit(1); } }'
   mkdir -p "$root/shared/storage/app/public" "$root/shared/storage/app/private" \
@@ -101,11 +107,18 @@ if [[ "$kind" == backend ]]; then
   grep -Eq '^APP_DEBUG="?false"?[[:space:]]*$' "$root/shared/.env" || { echo 'Configura APP_DEBUG=false.' >&2; exit 1; }
   grep -Eq '^APP_KEY="?base64:[^"[:space:]]+' "$root/shared/.env" || { echo 'Configura una APP_KEY válida y permanente.' >&2; exit 1; }
   chmod 600 "$root/shared/.env"
-  chmod -R ug+rwX "$root/shared/storage"
+  setfacl -m "u:$php_web_user:r--" "$root/shared/.env"
   ln -s "$root/shared/.env" "$release/.env"
   ln -s "$root/shared/storage" "$release/storage"
   mkdir -p "$release/bootstrap/cache"
-  chmod ug+rwx "$release/bootstrap/cache"
+  for directory in "$root/shared/storage" "$release/bootstrap/cache"; do
+    find "$directory" -user "$deploy_user" -type d -exec chmod u+rwx,go-rwx {} +
+    find "$directory" -user "$deploy_user" -type f -exec chmod u+rw,go-rwx {} +
+    find "$directory" -user "$deploy_user" \( -type f -o -type d \) \
+      -exec setfacl -m "u:$deploy_user:rwX,u:$php_web_user:rwX" {} +
+    find "$directory" -user "$deploy_user" -type d \
+      -exec setfacl -m "d:u::rwx,d:u:$deploy_user:rwx,d:u:$php_web_user:rwx,d:g::---,d:m::rwx,d:o::---" {} +
+  done
   ln -s "$root/shared/storage/app/public" "$release/public/storage"
   cd "$release"
   "$php_bin" artisan package:discover --no-interaction

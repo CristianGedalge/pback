@@ -1,6 +1,10 @@
 # proyecto2-api-routing-v1
 DirectoryIndex index.html
 
+<IfModule mod_negotiation.c>
+    Options -MultiViews
+</IfModule>
+
 RewriteEngine On
 
 RewriteRule ^backend(?:/|$) - [F,END]
